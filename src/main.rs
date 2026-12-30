@@ -242,10 +242,20 @@ impl<const MICROPHONE: bool> Action for DeviceKnob<MICROPHONE> {
 /// The page to go back to after picking a device.
 static RETURN_TO: Mutex<Option<String>> = Mutex::new(None);
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct SelectorSettings {
+    kind: Device,
     page: String,
+}
+
+impl Default for SelectorSettings {
+    fn default() -> Self {
+        Self {
+            kind: Device::Speakers,
+            page: String::new(),
+        }
+    }
 }
 
 /// Shows the device in use, and opens the page with the others.
@@ -349,7 +359,21 @@ fn find_device<'a>(
     settings: &DeviceSettings,
 ) -> Option<&'a AudioDevice> {
     let same_id = devices.iter().find(|device| device.id == settings.device);
-    same_id.or_else(|| devices.iter().find(|device| device.name == settings.name))
+    same_id.or_else(|| {
+        let kind = kind_of(&settings.device);
+        devices
+            .iter()
+            .find(|device| device.name == settings.name && device.kind == kind)
+    })
+}
+
+/// The IDs of microphones start differently.
+fn kind_of(id: &str) -> Device {
+    if id.starts_with("{0.0.1.") {
+        Device::Microphone
+    } else {
+        Device::Speakers
+    }
 }
 
 /// Instance IDs are made of the device, the page, the controller, the position and an index.
@@ -399,11 +423,14 @@ async fn show_device_keys() -> Result<()> {
     }
     let devices = audio_devices().await;
     for selector in selectors {
-        let current = devices.iter().find(|device| device.in_use);
+        let kind = settings_of::<SelectorSettings>(&selector).kind;
+        let current = devices
+            .iter()
+            .find(|device| device.kind == kind && device.in_use);
         let name = current.map_or("None", |device| device.name.as_str());
         show_on_key(
             &selector,
-            draw::device_key(name, "", Device::Speakers, false, current.is_some()),
+            draw::device_key(name, "", kind, false, current.is_some()),
         )
         .await?;
     }
@@ -419,7 +446,7 @@ async fn show_device_keys() -> Result<()> {
         let svg = draw::device_key(
             name,
             &settings.icon,
-            Device::Speakers,
+            kind_of(&settings.device),
             in_use,
             device.is_some(),
         );

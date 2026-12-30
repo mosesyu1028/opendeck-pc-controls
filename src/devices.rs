@@ -1,9 +1,9 @@
-//! The speakers of this PC, and which ones are in use.
+//! The speakers and microphones of this PC, and which ones are in use.
 
 use crate::audio::Device;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    DEVICE_STATE_ACTIVE, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    DEVICE_STATE_ACTIVE, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
     eCommunications, eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{
@@ -14,12 +14,12 @@ use windows::core::{
     GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR, Result, interface,
 };
 
-/// Such as "HD 600" or just "Speakers".
+/// Such as "HD 600" or just "Microphone".
 const OWN_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
     pid: 2,
 };
-/// Such as "FiiO K5 Pro".
+/// Such as "Logitech Webcam C925e".
 const HARDWARE_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc),
     pid: 6,
@@ -57,7 +57,7 @@ pub fn devices() -> Result<Vec<AudioDevice>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        for (kind, flow) in [(Device::Speakers, eRender)] {
+        for (kind, flow) in [(Device::Speakers, eRender), (Device::Microphone, eCapture)] {
             // There is none in use while nothing is connected.
             let current = devices.GetDefaultAudioEndpoint(flow, eConsole);
             let current = current.and_then(|device| id(&device)).unwrap_or_default();
@@ -112,14 +112,16 @@ unsafe fn take_text(text: PWSTR) -> Result<String> {
     }
 }
 
-/// Many devices are only called "Speakers", so those get the hardware's name.
+/// Many devices are only called "Microphone" or "Speakers", so those get the hardware's name.
 fn short_name(own: &str, hardware: &str) -> String {
-    const GENERIC: [&str; 5] = [
+    const GENERIC: [&str; 7] = [
         "speakers",
         "speaker",
         "headphones",
         "headset",
         "headset earphone",
+        "microphone",
+        "headset microphone",
     ];
     if !GENERIC.contains(&own.to_lowercase().as_str()) || hardware.is_empty() {
         return own.into();
@@ -138,6 +140,10 @@ mod tests {
     #[test]
     fn names_tell_devices_apart() {
         assert_eq!(short_name("HD 600", "FiiO K5 Pro"), "HD 600");
+        assert_eq!(
+            short_name("Microphone", "Logitech Webcam C925e"),
+            "Logitech Webcam C925e"
+        );
         assert_eq!(short_name("Speakers", "2- USB Audio"), "USB Audio");
         assert_eq!(short_name("Speakers", ""), "Speakers");
     }

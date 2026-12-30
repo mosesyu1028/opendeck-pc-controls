@@ -17,6 +17,8 @@
         <option value="headphones">Headphones</option>
         <option value="headset">Headset</option>
         <option value="monitor">Monitor</option>
+        <option value="microphone">Microphone</option>
+        <option value="webcam">Webcam</option>
     </select></label>
     <p>To change the name on the key, rename the device in the Windows sound settings.</p>
     <script>
@@ -38,7 +40,7 @@
                 if (message.event !== 'sendToPropertyInspector') return;
                 const { devices } = message.payload;
                 device.replaceChildren(new Option('Pick a device…', ''));
-                for (const [label, kind] of [['Speakers', 'speakers']]) {
+                for (const [label, kind] of [['Speakers', 'speakers'], ['Microphones', 'microphone']]) {
                     const group = document.createElement('optgroup');
                     group.label = label;
                     group.append(...devices.filter((d) => d.kind === kind).map((d) => new Option(d.name, d.id)));

@@ -1,6 +1,6 @@
 {
   "Name": "PC Controls",
-  "Description": "Volume of the speakers and microphone, a choice of speakers, and volume of single apps",
+  "Description": "Volume and devices of the speakers and microphone, and volume of single apps",
   "Author": "mosesyu1028",
   "Version": "0.1.0",
   "CodePathWin": "opendeck-pc-controls.exe",
@@ -39,7 +39,7 @@
       "Name": "Device Selector",
       "UUID": "io.github.mosesyu1028.pc-controls.device-selector",
       "Icon": "assets/speaker",
-      "Tooltip": "Shows the speaker in use. Press to open the page where you pick another.",
+      "Tooltip": "Shows the speaker or microphone in use. Press to open the page where you pick another.",
       "Controllers": ["Keypad"],
       "PropertyInspectorPath": "assets/selector.html",
       "States": [{ "Image": "assets/speaker" }]
@@ -48,7 +48,7 @@
       "Name": "Audio Device",
       "UUID": "io.github.mosesyu1028.pc-controls.device",
       "Icon": "assets/speaker",
-      "Tooltip": "Press to use this speaker. After a Device Selector, it also goes back to that page.",
+      "Tooltip": "Press to use this speaker or microphone. After a Device Selector, it also goes back to that page.",
       "Controllers": ["Keypad"],
       "PropertyInspectorPath": "assets/device.html",
       "States": [{ "Image": "assets/speaker" }]

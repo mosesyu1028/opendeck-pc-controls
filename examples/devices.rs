@@ -1,4 +1,4 @@
-//! Lists the speakers, or switches to one: devices [id]
+//! Lists the audio devices, or switches to one: devices [id]
 
 use opendeck_pc_controls::devices;
 

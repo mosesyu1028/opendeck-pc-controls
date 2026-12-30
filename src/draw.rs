@@ -50,6 +50,8 @@ fn device_icon(name: &str, kind: Device) -> &'static str {
         "headphones" => mdi::HEADPHONES,
         "headset" => mdi::HEADSET,
         "monitor" => mdi::MONITOR,
+        "webcam" => mdi::WEBCAM,
+        "microphone" => mdi::MICROPHONE,
         _ => match kind {
             Device::Speakers => mdi::VOLUME_HIGH,
             Device::Microphone => mdi::MICROPHONE,
@@ -57,7 +59,7 @@ fn device_icon(name: &str, kind: Device) -> &'static str {
     }
 }
 
-/// A speaker. It is gray while it is not connected.
+/// A speaker or microphone. It is gray while it is not connected.
 pub fn device_key(
     name: &str,
     icon_name: &str,

@@ -10,20 +10,25 @@
     </style>
 </head>
 <body>
+    <label>Show <select id="kind">
+        <option value="speakers">Speakers</option>
+        <option value="microphone">Microphone</option>
+    </select></label>
     <label>Page to open <input id="page" placeholder="Speakers"></label>
     <p>The page is the name of the profile that has your Audio Device keys.</p>
     <script>
         let ws, context, settings;
-        const page = document.getElementById('page');
+        const kind = document.getElementById('kind'), page = document.getElementById('page');
         function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
             context = uuid;
             settings = JSON.parse(actionInfo).payload?.settings || {};
+            kind.value = settings.kind || 'speakers';
             page.value = settings.page || '';
             ws = new WebSocket('ws://127.0.0.1:' + port);
             ws.onopen = () => ws.send(JSON.stringify({ event: registerEvent, uuid }));
         }
-        page.onchange = () => {
-            settings = { ...settings, page: page.value.trim() };
+        kind.onchange = page.onchange = () => {
+            settings = { ...settings, kind: kind.value, page: page.value.trim() };
             ws.send(JSON.stringify({ event: 'setSettings', context, payload: settings }));
         };
     </script>
