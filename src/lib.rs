@@ -5,3 +5,6 @@ pub mod icons;
 mod mdi;
 pub mod mute;
 pub mod process;
+pub mod sensors;
+mod shared_memory;
+pub mod stats;

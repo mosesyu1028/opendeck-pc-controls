@@ -3,13 +3,12 @@
 use crate::{
     audio::{AppVolume, Device},
     mdi,
+    stats::{RED, Stat},
 };
 
 const SELECTED: &str = "#00A2FF";
 const GRAY: &str = "#A0A0A0";
 const AUDIO: &str = "#55D6FF";
-/// Red of Catppuccin Latte. The lighter reds look pink on the knob lights.
-const RED: &str = "#D20F39";
 
 pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -146,6 +145,35 @@ pub fn app_key(
     content += &format!(
         r#"<text x="72" y="123" text-anchor="middle" font-size="{size}" fill="{color}">{text}</text>"#
     );
+    picture(144, 144, &content)
+}
+
+pub fn reading_key(stat: &Stat) -> String {
+    let Stat { label, color, .. } = stat;
+    let unit = if stat.value.is_some() {
+        stat.unit.as_str()
+    } else {
+        ""
+    };
+    let mut content = icon(stat.icon, 8, 10, 34, color);
+    // Long names and numbers get smaller text.
+    let fit = |characters: usize, space: f32, largest: f32| {
+        (space / characters.max(1) as f32 / 0.58).clamp(9.0, largest)
+    };
+    let label_size = fit(label.chars().count(), 92.0, 27.0);
+    let label = escape(label);
+    let size = fit(stat.text().len(), 100.0, 50.0);
+    let unit = escape(unit);
+    content += &format!(
+        r#"<text x="48" y="37" font-size="{label_size:.0}" fill="{color}">{label}</text><text x="72" y="98" text-anchor="middle" font-size="{size:.0}">{}<tspan font-size="24" dx="3">{unit}</tspan></text>"#,
+        stat.text(),
+    );
+    if let Some(most) = stat.most {
+        let width = 120.0 * (stat.value.unwrap_or(0.0) / most).clamp(0.0, 1.0);
+        content += &format!(
+            r##"<rect x="12" y="118" width="120" height="10" rx="5" fill="#333333"/><rect x="12" y="118" width="{width:.0}" height="10" rx="5" fill="{color}"/>"##
+        );
+    }
     picture(144, 144, &content)
 }
 

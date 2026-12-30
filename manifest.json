@@ -1,12 +1,12 @@
 {
   "Name": "PC Controls",
-  "Description": "Volume and devices of the speakers and microphone, and volume of single apps",
+  "Description": "Volume of single apps, and readings from MSI Afterburner and RivaTuner",
   "Author": "mosesyu1028",
   "Version": "0.1.0",
   "CodePathWin": "opendeck-pc-controls.exe",
-  "Icon": "assets/volume",
+  "Icon": "assets/reading",
   "Category": "PC Controls",
-  "CategoryIcon": "assets/volume",
+  "CategoryIcon": "assets/reading",
   "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
   "Actions": [
     {
@@ -73,6 +73,15 @@
         "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }
       },
       "States": [{ "Image": "assets/volume" }]
+    },
+    {
+      "Name": "Reading",
+      "UUID": "io.github.mosesyu1028.pc-controls.reading",
+      "Icon": "assets/reading",
+      "Tooltip": "Show one reading from MSI Afterburner.",
+      "Controllers": ["Keypad"],
+      "PropertyInspectorPath": "assets/reading.html",
+      "States": [{ "Image": "assets/reading" }]
     }
   ]
 }

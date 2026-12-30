@@ -8,7 +8,8 @@ use opendeck_pc_controls::{
     devices::{self, AudioDevice},
     draw, icons,
     mute::{Knob, MuteSettings},
-    process,
+    process, sensors,
+    stats::{self, Sources},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +36,12 @@ static MICROPHONE_MUTE: Mutex<Option<MuteSettings>> = Mutex::new(None);
 struct AppSettings {
     app: String,
     name: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ReadingSettings {
+    reading: String,
 }
 
 /// Shared by all pages.
@@ -455,6 +462,53 @@ async fn show_device_keys() -> Result<()> {
     Ok(())
 }
 
+struct Reading;
+
+#[async_trait]
+impl Action for Reading {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.reading";
+    type Settings = ReadingSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &ReadingSettings) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn did_receive_settings(
+        &self,
+        instance: &Instance,
+        settings: &ReadingSettings,
+    ) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn send_to_plugin(
+        &self,
+        instance: &Instance,
+        _: &ReadingSettings,
+        _: &Value,
+    ) -> Result<()> {
+        send_stats(instance).await
+    }
+}
+
+/// The settings pages ask which stats can be chosen, and their colors.
+async fn send_stats(instance: &Instance) -> Result<()> {
+    let mut sources = Sources::default();
+    (sources.readings, sources.sensors) = sensors::readings().unwrap_or_default();
+    let choices = sources.choices().into_iter().enumerate();
+    let choices: Vec<_> = choices
+        .filter_map(|(i, (id, name))| {
+            let color = sources.stat(&id)?.color;
+            Some(json!({ "id": id, "name": name, "color": color, "common": i < stats::COMMON.len() }))
+        })
+        .collect();
+    instance
+        .send_to_property_inspector(json!({ "stats": choices }))
+        .await
+}
+
 async fn volumes() -> Vec<AppVolume> {
     match spawn_blocking(audio::apps).await {
         Ok(Ok(apps)) => apps,
@@ -621,12 +675,32 @@ async fn icon(app: &str, volume: Option<&AppVolume>) -> Option<String> {
         .ok()?
 }
 
+async fn show_readings(sources: &Sources) -> Result<()> {
+    for key in on_deck(Reading::UUID).await {
+        let settings: ReadingSettings = settings_of(&key);
+        if let Some(stat) = sources.stat(&settings.reading) {
+            show_on_key(&key, draw::reading_key(&stat)).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn update_loop() {
+    let mut sources = Sources::default();
+    let mut next_reading = Instant::now();
     loop {
+        sources.frames.update();
+        // Afterburner measures once per second by default.
+        if next_reading <= Instant::now() {
+            next_reading += Duration::from_secs(1);
+            (sources.readings, sources.sensors) = sensors::readings().unwrap_or_default();
+        }
+
         let result = async {
             show_devices().await?;
             show_device_keys().await?;
-            show_apps().await
+            show_apps().await?;
+            show_readings(&sources).await
         };
         if let Err(err) = result.await {
             log::error!("Could not update the deck: {err}");
@@ -640,7 +714,10 @@ struct Handler;
 #[async_trait]
 impl GlobalEventHandler for Handler {
     async fn plugin_ready(&self) -> Result<()> {
-        log::info!("Plugin ready");
+        log::info!(
+            "Plugin ready, Afterburner running: {}",
+            sensors::readings().is_some()
+        );
         openaction::get_global_settings().await?;
         tokio::spawn(update_loop());
         Ok(())
@@ -669,5 +746,6 @@ async fn main() -> Result<()> {
     openaction::register_action(DeviceKey).await;
     openaction::register_action(AppKey).await;
     openaction::register_action(AppKnob).await;
+    openaction::register_action(Reading).await;
     openaction::run(std::env::args().collect()).await
 }

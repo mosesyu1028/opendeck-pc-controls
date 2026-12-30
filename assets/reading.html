@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: block; margin-top: 8px }
+        input, select { margin-left: 8px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <label>Reading <select id="reading">
+        <option value="">Pick a reading…</option>
+        <option value="cpu_usage">CPU usage</option>
+        <option value="cpu_temperature">CPU temperature</option>
+        <option value="cpu_power">CPU power</option>
+        <option value="gpu_usage">GPU usage</option>
+        <option value="gpu_temperature">GPU temperature</option>
+        <option value="power">CPU+GPU power</option>
+        <option value="gpu_power">GPU power</option>
+        <option value="ram">RAM</option>
+        <option value="vram">VRAM</option>
+        <option value="fps">FPS</option>
+        <option value="low_fps">FPS 1% low</option>
+        <option value="custom">Custom</option>
+    </select></label>
+    <div id="custom" hidden>
+        <label>Name in MSI Afterburner <input id="name" list="names" value="CPU usage"></label>
+        <datalist id="names"></datalist>
+        <p>Type the name of any reading, such as "CPU3 temperature" or "GPU1 fan speed".</p>
+    </div>
+    <script>
+        let ws, context;
+        const SENSOR = 'sensor:';
+        const reading = document.getElementById('reading'), sensorName = document.getElementById('name');
+        const custom = document.getElementById('custom');
+        const save = () => {
+            custom.hidden = reading.value !== 'custom';
+            const value = custom.hidden ? reading.value : SENSOR + (sensorName.value.trim() || 'CPU usage');
+            ws.send(JSON.stringify({ event: 'setSettings', context, payload: { reading: value } }));
+        };
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            const { action, payload } = JSON.parse(actionInfo);
+            const saved = payload?.settings?.reading || '';
+            if (saved.startsWith(SENSOR)) sensorName.value = saved.slice(SENSOR.length);
+            reading.value = saved.startsWith(SENSOR) ? 'custom' : saved;
+            custom.hidden = reading.value !== 'custom';
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ event: registerEvent, uuid }));
+                ws.send(JSON.stringify({ event: 'sendToPlugin', action, context, payload: {} }));
+            };
+            ws.onmessage = ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.event !== 'sendToPropertyInspector') return;
+                const names = message.payload.stats.filter((stat) => !stat.common).map((stat) => new Option(stat.name, stat.name));
+                document.getElementById('names').replaceChildren(...names);
+            };
+        }
+        reading.onchange = sensorName.onchange = save;
+    </script>
+</body>
+</html>
