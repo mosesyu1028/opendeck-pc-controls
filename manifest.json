@@ -92,6 +92,18 @@
       "PropertyInspectorPath": "assets/graph.html",
       "Encoder": { "layout": "assets/graph.json" },
       "States": [{ "Image": "assets/graph" }]
+    },
+    {
+      "Name": "Frametime Graph",
+      "UUID": "io.github.mosesyu1028.pc-controls.frametime-graph",
+      "Icon": "assets/graph",
+      "Tooltip": "Frame times from RivaTuner. Put it on neighboring knobs to make one wide graph. Turn to change how many seconds it shows.",
+      "Controllers": ["Encoder"],
+      "Encoder": {
+        "layout": "assets/graph.json",
+        "TriggerDescription": { "Rotate": "Change how many seconds are shown" }
+      },
+      "States": [{ "Image": "assets/graph" }]
     }
   ]
 }

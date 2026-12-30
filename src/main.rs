@@ -21,6 +21,7 @@ use std::{
 use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
 
 const REFRESH: Duration = Duration::from_millis(500);
+const GRAPH_SECONDS: [u32; 6] = [2, 5, 10, 20, 30, 60];
 
 static CHANGED: Notify = Notify::const_new();
 static SELECTED: Mutex<Option<String>> = Mutex::new(None);
@@ -30,6 +31,7 @@ static SETTINGS: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default
 static KNOBS: LazyLock<Mutex<HashMap<String, Knob>>> = LazyLock::new(Default::default);
 static SPEAKERS_MUTE: Mutex<Option<MuteSettings>> = Mutex::new(None);
 static MICROPHONE_MUTE: Mutex<Option<MuteSettings>> = Mutex::new(None);
+static FRAME_SECONDS: Mutex<u32> = Mutex::new(10);
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,12 +50,14 @@ struct ReadingSettings {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct GlobalSettings {
+    frame_seconds: Option<u32>,
     speakers_mute: Option<MuteSettings>,
     microphone_mute: Option<MuteSettings>,
 }
 
 async fn save_global_settings() -> Result<()> {
     let settings = GlobalSettings {
+        frame_seconds: Some(*FRAME_SECONDS.lock().unwrap()),
         speakers_mute: *SPEAKERS_MUTE.lock().unwrap(),
         microphone_mute: *MICROPHONE_MUTE.lock().unwrap(),
     };
@@ -561,6 +565,33 @@ impl Action for Graph {
     }
 }
 
+struct FrameGraph;
+
+#[async_trait]
+impl Action for FrameGraph {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.frametime-graph";
+    type Settings = Value;
+
+    async fn will_appear(&self, instance: &Instance, settings: &Value) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn dial_rotate(&self, _: &Instance, _: &Value, ticks: i16, _: bool) -> Result<()> {
+        {
+            let mut seconds = FRAME_SECONDS.lock().unwrap();
+            let last = GRAPH_SECONDS.len() as i16 - 1;
+            let index = GRAPH_SECONDS
+                .iter()
+                .position(|s| *s == *seconds)
+                .unwrap_or(2) as i16;
+            *seconds = GRAPH_SECONDS[index.saturating_add(ticks).clamp(0, last) as usize];
+        }
+        CHANGED.notify_one();
+        save_global_settings().await
+    }
+}
+
 async fn volumes() -> Vec<AppVolume> {
     match spawn_blocking(audio::apps).await {
         Ok(Ok(apps)) => apps,
@@ -792,6 +823,24 @@ fn is_color(color: &str) -> bool {
     digits.len() == 6 && digits.chars().all(|digit| digit.is_ascii_hexdigit())
 }
 
+async fn show_frame_graphs(frames: &sensors::Frames) -> Result<()> {
+    let seconds = *FRAME_SECONDS.lock().unwrap();
+    let knobs = on_deck(FrameGraph::UUID).await;
+    for (part, knob) in knobs.iter().enumerate() {
+        let svg = if !frames.times.is_empty() {
+            draw::frame_graph(&frames.times, seconds, part, knobs.len())
+        } else if part > 0 {
+            draw::message("", false)
+        } else if frames.rivatuner_running {
+            draw::message("No game running", false)
+        } else {
+            draw::message("RivaTuner is off", false)
+        };
+        show_on_knob(knob, json!({ "graph": svg })).await?;
+    }
+    Ok(())
+}
+
 async fn update_loop() {
     let mut sources = Sources::default();
     let mut history = History::default();
@@ -813,7 +862,8 @@ async fn update_loop() {
             show_device_keys().await?;
             show_apps().await?;
             show_readings(&sources).await?;
-            show_graphs(afterburner_running, &sources, &history).await
+            show_graphs(afterburner_running, &sources, &history).await?;
+            show_frame_graphs(&sources.frames).await
         };
         if let Err(err) = result.await {
             log::error!("Could not update the deck: {err}");
@@ -842,6 +892,9 @@ impl GlobalEventHandler for Handler {
     ) -> Result<()> {
         let settings: GlobalSettings =
             serde_json::from_value(event.payload.settings).unwrap_or_default();
+        if let Some(seconds) = settings.frame_seconds.filter(|s| GRAPH_SECONDS.contains(s)) {
+            *FRAME_SECONDS.lock().unwrap() = seconds;
+        }
         *SPEAKERS_MUTE.lock().unwrap() = settings.speakers_mute.filter(MuteSettings::is_valid);
         *MICROPHONE_MUTE.lock().unwrap() = settings.microphone_mute.filter(MuteSettings::is_valid);
         CHANGED.notify_one();
@@ -861,5 +914,6 @@ async fn main() -> Result<()> {
     openaction::register_action(AppKnob).await;
     openaction::register_action(Reading).await;
     openaction::register_action(Graph).await;
+    openaction::register_action(FrameGraph).await;
     openaction::run(std::env::args().collect()).await
 }

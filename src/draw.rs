@@ -3,8 +3,9 @@
 use crate::{
     audio::{AppVolume, Device},
     mdi,
-    stats::{RED, Stat},
+    stats::{GAME, RED, Stat},
 };
+use std::collections::VecDeque;
 
 const SELECTED: &str = "#00A2FF";
 const GRAY: &str = "#A0A0A0";
@@ -310,6 +311,83 @@ pub fn graph(lines: &[Line], seconds: usize, most: Option<f32>, on_key: bool) ->
     picture(width, height, &content)
 }
 
+const TOP: f32 = 34.0;
+const BOTTOM: f32 = 96.0;
+
+fn height(share: f32) -> f32 {
+    BOTTOM - (BOTTOM - TOP) * share.clamp(0.0, 1.0)
+}
+
+/// The longest frame time in ms for each pixel, so single slow frames stay visible.
+fn frame_columns(times: &VecDeque<u32>, width: usize, seconds: u32) -> Vec<f32> {
+    let pixel = seconds as f32 * 1e6 / width as f32;
+    let mut columns = Vec::new();
+    let mut age = 0.0;
+    for time in times.iter().rev() {
+        let time = *time as f32;
+        let first = (age / pixel) as usize;
+        age += time;
+        for column in first..=((age / pixel) as usize).min(width) {
+            if column == columns.len() {
+                columns.push(0.0);
+            }
+            columns[column] = f32::max(columns[column], time / 1000.0);
+        }
+        if columns.len() > width {
+            break;
+        }
+    }
+    columns
+}
+
+/// Average frame time in ms over the last `seconds`.
+fn average(times: &VecDeque<u32>, seconds: u32) -> f32 {
+    let (mut total, mut count) = (0.0, 0.0);
+    for time in times.iter().rev() {
+        total += *time as f32 / 1000.0;
+        count += 1.0;
+        if total >= seconds as f32 * 1000.0 {
+            break;
+        }
+    }
+    total / f32::max(count, 1.0)
+}
+
+/// One part of a frame time graph that is spread over `parts` knob screens.
+pub fn frame_graph(times: &VecDeque<u32>, seconds: u32, part: usize, parts: usize) -> String {
+    let width = 200 * parts;
+    let columns = frame_columns(times, width, seconds);
+    let slowest = columns.iter().copied().fold(0.0, f32::max);
+    let average = average(times, seconds);
+    let scale = [10.0, 20.0, 40.0, 60.0, 100.0, 200.0, 500.0]
+        .into_iter()
+        .find(|scale| slowest <= *scale)
+        .unwrap_or(1000.0);
+
+    let points: Vec<_> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, time)| format!("{},{:.1}", width - i.min(width), height(time / scale)))
+        .collect();
+    let points = points.join(" ");
+    let end = width - columns.len().saturating_sub(1).min(width);
+    let mut content = format!(
+        r##"<g transform="translate(-{} 0)"><path stroke="#333333" d="M0 {TOP}H{width}M0 {BOTTOM}H{width}"/><polygon fill="{GAME}" fill-opacity="0.25" points="{width},{BOTTOM} {points} {end},{BOTTOM}"/><polyline fill="none" stroke="{GAME}" stroke-width="2" stroke-linejoin="round" points="{points}"/></g>"##,
+        200 * part,
+    );
+    if part == 0 {
+        content += &format!(
+            r#"<text x="6" y="23" font-size="18">Frametime <tspan fill="{GRAY}">{seconds} s</tspan></text>"#
+        );
+    }
+    if part == parts - 1 && parts > 1 {
+        content += &format!(
+            r#"<text x="194" y="23" font-size="18" text-anchor="end">{average:.1} <tspan fill="{GRAY}">max</tspan> {slowest:.1} <tspan fill="{GRAY}">ms</tspan></text>"#
+        );
+    }
+    picture(200, 100, &content)
+}
+
 pub fn message(text: &str, on_key: bool) -> String {
     let (width, height) = if on_key { (144, 144) } else { (200, 100) };
     let (x, y) = (width / 2, height / 2 + 6);
@@ -375,6 +453,36 @@ mod tests {
             two_rows("Écouteurs très longs"),
             ["Écouteurs", "très longs"]
         );
+    }
+
+    #[test]
+    fn slow_frame_stays_visible() {
+        let mut times = VecDeque::from(vec![5000; 2000]);
+        times[1500] = 50000;
+        let columns = frame_columns(&times, 400, 10);
+        assert_eq!(columns.iter().copied().fold(0.0, f32::max), 50.0);
+    }
+
+    #[test]
+    fn average_counts_every_frame_once() {
+        let mut times = VecDeque::from(vec![50000; 10]);
+        times.extend(vec![10000; 100]);
+        assert_eq!(average(&times, 1), 10.0);
+        assert_eq!(average(&VecDeque::new(), 1), 0.0);
+    }
+
+    #[test]
+    fn graph_ends_where_the_frames_end() {
+        let times = VecDeque::from(vec![10000; 100]);
+        let columns = frame_columns(&times, 400, 10);
+        assert!((40..=41).contains(&columns.len()), "{}", columns.len());
+        assert!(frame_columns(&VecDeque::new(), 400, 10).is_empty());
+    }
+
+    #[test]
+    fn one_long_frame_fills_the_graph() {
+        let columns = frame_columns(&VecDeque::from(vec![30_000_000]), 400, 10);
+        assert_eq!(columns.len(), 401);
     }
 
     #[test]

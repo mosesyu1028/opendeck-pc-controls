@@ -115,4 +115,24 @@ fn main() {
             &draw::graph(&lines, 60, None, false),
         );
     }
+
+    let frames = &mut sources.frames;
+    if frames.times.is_empty() {
+        frames.times = (0..1500)
+            .map(|i| {
+                if i % 370 == 0 {
+                    31000
+                } else {
+                    6900 + i * 37 % 900
+                }
+            })
+            .collect();
+    }
+    for part in 0..2 {
+        save(
+            folder,
+            &format!("frames{part}"),
+            &draw::frame_graph(&frames.times, 10, part, 2),
+        );
+    }
 }
