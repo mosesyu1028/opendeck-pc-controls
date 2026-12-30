@@ -1,6 +1,6 @@
 # PC Controls
 
-An [OpenDeck](https://github.com/nekename/OpenDeck) plugin for volume, audio devices and PC stats on Windows. I made it for my Mirabox N4 Pro.
+An [OpenDeck](https://github.com/nekename/OpenDeck) plugin for volume, audio devices and PC stats on Windows. Tested on Mirabox N4 Pro.
 
 ## Actions
 
@@ -23,7 +23,7 @@ Stats need [MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-ca
 
 ## Install
 
-There's no download yet, so you'll need [Rust](https://rustup.rs). Close OpenDeck, then run this in PowerShell from the repo folder:
+Build with [Rust](https://rustup.rs/). Close OpenDeck, then run this in PowerShell from the repo folder:
 
 ```powershell
 cargo build --release
