@@ -1,0 +1,30 @@
+name: Build
+
+# Merged pull requests are pushes to main too.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  PLUGIN: io.github.mosesyu1028.pc-controls.sdPlugin
+  # Runs without the Visual C++ runtime installed.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked
+      - name: Put the plugin together
+        run: |
+          mkdir "dist/$env:PLUGIN"
+          Copy-Item -Recurse manifest.json, assets, target/release/opendeck-pc-controls.exe "dist/$env:PLUGIN"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: opendeck-pc-controls
+          path: dist
+          if-no-files-found: error
