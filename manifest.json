@@ -1,0 +1,58 @@
+{
+  "Name": "PC Controls",
+  "Description": "Volume of the speakers, the microphone and single apps",
+  "Author": "mosesyu1028",
+  "Version": "0.1.0",
+  "CodePathWin": "opendeck-pc-controls.exe",
+  "Icon": "assets/volume",
+  "Category": "PC Controls",
+  "CategoryIcon": "assets/volume",
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Actions": [
+    {
+      "Name": "Master Volume",
+      "UUID": "io.github.mosesyu1028.pc-controls.speakers",
+      "Icon": "assets/speaker",
+      "Tooltip": "Turn to change the volume. Press to mute or unmute. The icon is red while muted.",
+      "Controllers": ["Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }
+      },
+      "States": [{ "Image": "assets/speaker" }]
+    },
+    {
+      "Name": "Microphone Volume",
+      "UUID": "io.github.mosesyu1028.pc-controls.microphone",
+      "Icon": "assets/microphone",
+      "Tooltip": "Turn to change the volume. Press to mute or unmute. The icon is red while muted.",
+      "Controllers": ["Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }
+      },
+      "States": [{ "Image": "assets/microphone" }]
+    },
+    {
+      "Name": "App",
+      "UUID": "io.github.mosesyu1028.pc-controls.app",
+      "Icon": "assets/volume",
+      "Tooltip": "Press to pick the app that the Selected App Volume knob changes.",
+      "Controllers": ["Keypad"],
+      "PropertyInspectorPath": "assets/app.html",
+      "States": [{ "Image": "assets/volume" }]
+    },
+    {
+      "Name": "Selected App Volume",
+      "UUID": "io.github.mosesyu1028.pc-controls.selected-app",
+      "Icon": "assets/volume",
+      "Tooltip": "Turn to change the volume of the selected app. Press to mute it.",
+      "Controllers": ["Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }
+      },
+      "States": [{ "Image": "assets/volume" }]
+    }
+  ]
+}

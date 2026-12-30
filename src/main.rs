@@ -1,0 +1,392 @@
+use openaction::{
+    Action, Instance, OpenActionResult as Result, async_trait,
+    global_events::{GlobalEventHandler, set_global_event_handler},
+    visible_instances,
+};
+use opendeck_pc_controls::{
+    audio::{self, AppVolume, Device},
+    draw, icons,
+    mute::{Knob, MuteSettings},
+    process,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
+
+const REFRESH: Duration = Duration::from_millis(500);
+
+static CHANGED: Notify = Notify::const_new();
+static SELECTED: Mutex<Option<String>> = Mutex::new(None);
+/// What each key and knob shows now, so that only changes are sent.
+static SHOWN: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
+static SETTINGS: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
+static KNOBS: LazyLock<Mutex<HashMap<String, Knob>>> = LazyLock::new(Default::default);
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct AppSettings {
+    app: String,
+    name: String,
+}
+
+/// Draw again even if nothing changed.
+fn redraw(instance: &Instance, settings: &impl Serialize) {
+    let settings = serde_json::to_value(settings).unwrap_or_default();
+    SETTINGS
+        .lock()
+        .unwrap()
+        .insert(instance.instance_id.clone(), settings);
+    SHOWN.lock().unwrap().remove(&instance.instance_id);
+    CHANGED.notify_one();
+}
+
+/// Whether pressing or releasing this knob switches its mute.
+fn switches_mute(instance: &Instance, is_down: bool, settings: MuteSettings) -> bool {
+    let mut knobs = KNOBS.lock().unwrap();
+    let knob = knobs.entry(instance.instance_id.clone()).or_default();
+    if is_down {
+        knob.down(Instant::now(), settings)
+    } else {
+        knob.up(Instant::now(), settings)
+    }
+}
+
+struct AppKey;
+
+#[async_trait]
+impl Action for AppKey {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.app";
+    type Settings = AppSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &AppSettings) -> Result<()> {
+        // Opening the page starts without a picked app.
+        *SELECTED.lock().unwrap() = None;
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn did_receive_settings(
+        &self,
+        instance: &Instance,
+        settings: &AppSettings,
+    ) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn key_down(&self, _: &Instance, settings: &AppSettings) -> Result<()> {
+        if settings.app.is_empty() {
+            return Ok(());
+        }
+        *SELECTED.lock().unwrap() = Some(process::app_id(&settings.app));
+        CHANGED.notify_one();
+        Ok(())
+    }
+
+    /// The settings page asks which apps can be chosen.
+    async fn send_to_plugin(&self, instance: &Instance, _: &AppSettings, _: &Value) -> Result<()> {
+        let apps: Vec<_> = volumes().await.into_iter().map(|app| app.app).collect();
+        instance
+            .send_to_property_inspector(json!({ "apps": apps }))
+            .await
+    }
+}
+
+struct AppKnob;
+
+#[async_trait]
+impl Action for AppKnob {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.selected-app";
+    type Settings = Value;
+
+    async fn will_appear(&self, instance: &Instance, settings: &Value) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn dial_rotate(&self, _: &Instance, _: &Value, ticks: i16, _: bool) -> Result<()> {
+        change_selected(move |app| audio::change_volume(app, i32::from(ticks))).await;
+        Ok(())
+    }
+
+    async fn dial_down(&self, instance: &Instance, _: &Value) -> Result<()> {
+        if switches_mute(instance, true, MuteSettings::default()) {
+            tokio::spawn(change_selected(audio::toggle_mute));
+        }
+        Ok(())
+    }
+
+    async fn dial_up(&self, instance: &Instance, _: &Value) -> Result<()> {
+        if switches_mute(instance, false, MuteSettings::default()) {
+            tokio::spawn(change_selected(audio::toggle_mute));
+        }
+        Ok(())
+    }
+}
+
+async fn change_selected(change: impl Fn(&str) -> windows::core::Result<()> + Send + 'static) {
+    let Some(app) = SELECTED.lock().unwrap().clone() else {
+        return;
+    };
+    change_audio(move || change(&app)).await;
+}
+
+async fn change_audio(change: impl Fn() -> windows::core::Result<()> + Send + 'static) {
+    match spawn_blocking(change).await {
+        Ok(Ok(())) => CHANGED.notify_one(),
+        Ok(Err(err)) => log::error!("Could not change the volume: {err}"),
+        Err(err) => log::error!("Volume task failed: {err}"),
+    }
+}
+
+struct DeviceKnob<const MICROPHONE: bool>;
+
+impl<const MICROPHONE: bool> DeviceKnob<MICROPHONE> {
+    const DEVICE: Device = if MICROPHONE {
+        Device::Microphone
+    } else {
+        Device::Speakers
+    };
+    fn press(instance: &Instance, is_down: bool) {
+        if switches_mute(instance, is_down, MuteSettings::default()) {
+            // The release can follow at once, so don't keep it waiting.
+            tokio::spawn(change_audio(|| audio::toggle_device_mute(Self::DEVICE)));
+        }
+    }
+}
+
+#[async_trait]
+impl<const MICROPHONE: bool> Action for DeviceKnob<MICROPHONE> {
+    const UUID: &'static str = if MICROPHONE {
+        "io.github.mosesyu1028.pc-controls.microphone"
+    } else {
+        "io.github.mosesyu1028.pc-controls.speakers"
+    };
+    type Settings = Value;
+
+    async fn will_appear(&self, instance: &Instance, settings: &Value) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn dial_rotate(&self, _: &Instance, _: &Value, ticks: i16, _: bool) -> Result<()> {
+        change_audio(move || audio::change_device_volume(Self::DEVICE, i32::from(ticks))).await;
+        Ok(())
+    }
+
+    async fn dial_down(&self, instance: &Instance, _: &Value) -> Result<()> {
+        Self::press(instance, true);
+        Ok(())
+    }
+
+    async fn dial_up(&self, instance: &Instance, _: &Value) -> Result<()> {
+        Self::press(instance, false);
+        Ok(())
+    }
+}
+
+async fn volumes() -> Vec<AppVolume> {
+    match spawn_blocking(audio::apps).await {
+        Ok(Ok(apps)) => apps,
+        Ok(Err(err)) => {
+            log::error!("Could not read the app volumes: {err}");
+            Vec::new()
+        }
+        Err(err) => {
+            log::error!("Volume task failed: {err}");
+            Vec::new()
+        }
+    }
+}
+
+fn is_new(instance: &Instance, content: &Value) -> bool {
+    let mut shown = SHOWN.lock().unwrap();
+    if shown.get(&instance.instance_id) == Some(content) {
+        return false;
+    }
+    shown.insert(instance.instance_id.clone(), content.clone());
+    true
+}
+
+async fn show_on_key(instance: &Instance, svg: String) -> Result<()> {
+    if !is_new(instance, &json!(svg)) {
+        return Ok(());
+    }
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let image = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg));
+    instance.set_image(Some(image), None).await
+}
+
+async fn show_on_knob(instance: &Instance, feedback: Value) -> Result<()> {
+    if is_new(instance, &feedback) {
+        instance.set_feedback(&feedback).await?;
+    }
+    Ok(())
+}
+
+fn settings_of<S: Default + serde::de::DeserializeOwned>(instance: &Instance) -> S {
+    let settings = SETTINGS.lock().unwrap().get(&instance.instance_id).cloned();
+    settings
+        .and_then(|settings| serde_json::from_value(settings).ok())
+        .unwrap_or_default()
+}
+
+/// Keys and knobs in the order they have on the deck.
+async fn on_deck(uuid: &'static str) -> Vec<Arc<Instance>> {
+    let mut instances = visible_instances(uuid).await;
+    instances.sort_by_key(|instance| {
+        let place = instance.coordinates.as_ref();
+        place.map_or((0, 0), |place| (place.row, place.column))
+    });
+    instances
+}
+
+async fn show_devices() -> Result<()> {
+    for (uuid, device, title) in [
+        (DeviceKnob::<false>::UUID, Device::Speakers, "Volume"),
+        (DeviceKnob::<true>::UUID, Device::Microphone, "Microphone"),
+    ] {
+        let knobs = on_deck(uuid).await;
+        if knobs.is_empty() {
+            continue;
+        }
+        // There is no volume while no microphone or speaker is connected.
+        let volume = spawn_blocking(move || audio::device_volume(device)).await;
+        let volume = volume.ok().and_then(|volume| volume.ok());
+        let muted = volume.is_some_and(|(_, muted)| muted);
+        let level = volume.filter(|_| !muted).map(|(level, _)| level);
+        let value = match level {
+            _ if muted => "Muted".into(),
+            Some(level) => format!("{level}%"),
+            None => "–".into(),
+        };
+        let feedback = json!({
+            "title": title,
+            "icon": draw::audio_icon(device, muted),
+            "value": value,
+            "indicator": level.unwrap_or(0),
+        });
+        for knob in knobs {
+            show_on_knob(&knob, feedback.clone()).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn show_apps() -> Result<()> {
+    let keys = on_deck(AppKey::UUID).await;
+    let knobs = on_deck(AppKnob::UUID).await;
+    if keys.is_empty() && knobs.is_empty() {
+        return Ok(());
+    }
+
+    let volumes = volumes().await;
+    let mut names = HashMap::new();
+    let mut apps = Vec::new();
+    for key in keys {
+        let settings: AppSettings = settings_of(&key);
+        let app = process::app_id(&settings.app);
+        let name = if settings.name.is_empty() {
+            app.clone()
+        } else {
+            settings.name
+        };
+        if !app.is_empty() {
+            names.insert(app.clone(), name.clone());
+        }
+        apps.push((key, app, name));
+    }
+
+    let selected = SELECTED.lock().unwrap().clone().unwrap_or_default();
+
+    for (key, app, name) in apps {
+        let volume = volumes.iter().find(|volume| volume.app == app);
+        let name = if app.is_empty() {
+            "Pick app".into()
+        } else {
+            name
+        };
+        let icon = icon(&app, volume).await;
+        let is_selected = !app.is_empty() && app == selected;
+        show_on_key(
+            &key,
+            draw::app_key(&name, icon.as_deref(), volume, is_selected),
+        )
+        .await?;
+    }
+
+    let volume = volumes.iter().find(|volume| volume.app == selected);
+    for knob in knobs {
+        let value = match volume {
+            Some(volume) if volume.muted => "Muted".into(),
+            Some(volume) => format!("{}%", volume.volume),
+            None => "–".into(),
+        };
+        let level = volume
+            .filter(|volume| !volume.muted)
+            .map_or(0, |volume| volume.volume);
+        let name = names.get(&selected).unwrap_or(&selected);
+        show_on_knob(
+            &knob,
+            json!({
+                "title": if name.is_empty() { "Pick app" } else { name },
+                "icon": icon(&selected, volume).await.unwrap_or_else(draw::no_app_icon),
+                "value": value,
+                "indicator": level,
+            }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn icon(app: &str, volume: Option<&AppVolume>) -> Option<String> {
+    if app.is_empty() {
+        return None;
+    }
+    let app = app.to_string();
+    let path = volume.map(|volume| volume.path.clone());
+    spawn_blocking(move || icons::app_icon(&app, path.as_deref()))
+        .await
+        .ok()?
+}
+
+async fn update_loop() {
+    loop {
+        let result = async {
+            show_devices().await?;
+            show_apps().await
+        };
+        if let Err(err) = result.await {
+            log::error!("Could not update the deck: {err}");
+        }
+        let _ = timeout(REFRESH, CHANGED.notified()).await;
+    }
+}
+
+struct Handler;
+
+#[async_trait]
+impl GlobalEventHandler for Handler {
+    async fn plugin_ready(&self) -> Result<()> {
+        log::info!("Plugin ready");
+        tokio::spawn(update_loop());
+        Ok(())
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    set_global_event_handler(&Handler);
+    openaction::register_action(DeviceKnob::<false>).await;
+    openaction::register_action(DeviceKnob::<true>).await;
+    openaction::register_action(AppKey).await;
+    openaction::register_action(AppKnob).await;
+    openaction::run(std::env::args().collect()).await
+}

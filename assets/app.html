@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: block; margin-top: 8px }
+        input, select { margin-left: 8px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <label>App <select id="apps"><option value="">Pick an app…</option></select></label>
+    <label>Program <input id="app" placeholder="firefox"></label>
+    <label>Name <input id="name" placeholder="Firefox"></label>
+    <p>The list has the apps that have played sound. Others can be typed in by program name.</p>
+    <script>
+        let ws, context, settings;
+        const apps = document.getElementById('apps'), app = document.getElementById('app'), label = document.getElementById('name');
+        const send = (event, payload) => ws.send(JSON.stringify({ event, context, payload }));
+        const save = () => send('setSettings', { ...settings, app: app.value.trim(), name: label.value.trim() });
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            settings = JSON.parse(actionInfo).payload?.settings || {};
+            app.value = settings.app || '';
+            label.value = settings.name || '';
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ event: registerEvent, uuid }));
+                ws.send(JSON.stringify({ event: 'sendToPlugin', action: JSON.parse(actionInfo).action, context, payload: {} }));
+            };
+            ws.onmessage = ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.event !== 'sendToPropertyInspector') return;
+                for (const id of message.payload.apps) apps.add(new Option(id, id, false, id === app.value));
+            };
+        }
+        apps.onchange = () => {
+            app.value = apps.value;
+            label.value = apps.value.charAt(0).toUpperCase() + apps.value.slice(1);
+            save();
+        };
+        app.onchange = save;
+        label.onchange = save;
+    </script>
+</body>
+</html>
