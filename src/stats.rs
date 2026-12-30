@@ -1,9 +1,10 @@
-//! Everything that a key can show.
+//! Everything that a key or graph can show.
 
 use crate::{
     mdi,
     sensors::{Frames, Readings, Sensor},
 };
+use std::collections::{HashMap, VecDeque};
 
 pub const CPU: &str = "#3B9EFF";
 pub const GPU: &str = "#76B900";
@@ -13,6 +14,9 @@ pub const RED: &str = "#D20F39";
 /// Red of Catppuccin Mocha.
 pub const POWER: &str = "#F38BA8";
 pub const GAME: &str = "#FFB300";
+
+/// Longest history that a graph can show.
+pub const MOST_SECONDS: usize = 600;
 
 /// Names for the settings pages.
 pub const COMMON: [(&str, &str); 11] = [
@@ -167,6 +171,41 @@ fn short_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// One value per second for every stat, so that a new graph starts filled.
+#[derive(Default)]
+pub struct History {
+    values: HashMap<String, VecDeque<Option<f32>>>,
+}
+
+impl History {
+    pub fn add(&mut self, sources: &Sources) {
+        let mut now: HashMap<_, _> = sources
+            .choices()
+            .into_iter()
+            .map(|(id, _)| (sources.stat(&id).and_then(|stat| stat.value), id))
+            .map(|(value, id)| (id, value))
+            .collect();
+        // Sensors that are gone for now still move along.
+        for (id, values) in &mut self.values {
+            values.push_back(now.remove(id).flatten());
+            if values.len() > MOST_SECONDS {
+                values.pop_front();
+            }
+        }
+        for (id, value) in now {
+            self.values.insert(id, VecDeque::from([value]));
+        }
+    }
+
+    /// Newest first.
+    pub fn last(&self, id: &str, seconds: usize) -> Vec<Option<f32>> {
+        let values = self.values.get(id);
+        values.map_or(Vec::new(), |values| {
+            values.iter().rev().take(seconds).copied().collect()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +242,22 @@ mod tests {
         for (id, _) in sources.choices() {
             assert!(sources.stat(&id).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn history_keeps_gaps_and_its_length() {
+        let mut history = History::default();
+        for value in [Some(1.0), None, Some(3.0)] {
+            history.add(&sources(value));
+        }
+        assert_eq!(history.last("cpu_usage", 9), [Some(3.0), None, Some(1.0)]);
+        assert_eq!(history.last("cpu_usage", 1), [Some(3.0)]);
+        // A sensor that disappears leaves a gap.
+        history.add(&Sources::default());
+        assert_eq!(history.last("sensor:CPU3 clock", 2), [None, Some(3.0)]);
+        for _ in 0..MOST_SECONDS {
+            history.add(&sources(Some(2.0)));
+        }
+        assert_eq!(history.last("cpu_usage", 9999).len(), MOST_SECONDS);
     }
 }

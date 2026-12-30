@@ -177,9 +177,191 @@ pub fn reading_key(stat: &Stat) -> String {
     picture(144, 144, &content)
 }
 
+/// One line of a graph, with a value for every second and the newest first.
+pub struct Line {
+    pub stat: Stat,
+    pub color: String,
+    pub values: Vec<Option<f32>>,
+}
+
+impl Line {
+    fn text(&self, x: u32, y: u32, size: f32, anchor: &str) -> String {
+        let (label, value) = (escape(&self.stat.label), self.stat.text());
+        let unit = if self.stat.value.is_some() {
+            escape(&self.stat.unit)
+        } else {
+            String::new()
+        };
+        let color = &self.color;
+        format!(
+            r#"<text x="{x}" y="{y}" font-size="{size:.0}" text-anchor="{anchor}" fill="{color}">{label} {value}{unit}</text>"#
+        )
+    }
+
+    fn text_length(&self) -> usize {
+        [&self.stat.label, &self.stat.text(), &self.stat.unit]
+            .map(|text| text.chars().count())
+            .iter()
+            .sum::<usize>()
+            + 1
+    }
+
+    /// The end of the scale is a round number, unless the stat has a fixed one.
+    fn most(&self) -> f32 {
+        self.stat.most.unwrap_or_else(|| {
+            let highest = self.values.iter().flatten().copied().fold(0.0, f32::max);
+            let power = 10_f32.powf(highest.max(1.0).log10().floor());
+            let steps = [1.0, 2.0, 5.0, 10.0].map(|step| step * power);
+            steps
+                .into_iter()
+                .find(|most| highest <= *most)
+                .unwrap_or(highest)
+        })
+    }
+
+    fn draw(&self, seconds: usize, most: Option<f32>, width: f32, top: f32, bottom: f32) -> String {
+        let most = most.unwrap_or_else(|| self.most()).max(0.001);
+        // Long histories get one point per pixel, with the highest value.
+        let group = seconds.div_ceil(width as usize);
+        let step = width * group as f32 / (seconds - 1).max(1) as f32;
+        let points: Vec<_> = self
+            .values
+            .chunks(group)
+            .enumerate()
+            .filter_map(|(i, values)| {
+                let value = values.iter().flatten().copied().reduce(f32::max)?;
+                let y = bottom - (bottom - top) * (value / most).clamp(0.0, 1.0);
+                Some(format!("{:.1},{y:.1}", width - i as f32 * step))
+            })
+            .collect();
+        if points.len() < 2 {
+            return String::new();
+        }
+        format!(
+            r#"<polyline fill="none" stroke="{}" stroke-width="2.5" stroke-linejoin="round" points="{}"/>"#,
+            self.color,
+            points.join(" ")
+        )
+    }
+}
+
+/// Graph of one or two stats, for a key or a knob screen.
+pub fn graph(lines: &[Line], seconds: usize, most: Option<f32>, on_key: bool) -> String {
+    let (width, height) = if on_key { (144, 144) } else { (200, 100) };
+    // Long names get smaller text.
+    let fit = |characters: usize, space: f32, largest: f32| {
+        (space / characters as f32 / 0.58).clamp(9.0, largest)
+    };
+    let (texts, top) = match lines {
+        [] => return message("Pick a stat", on_key),
+        [line] if on_key => {
+            let unit = if line.stat.value.is_some() {
+                escape(&line.stat.unit)
+            } else {
+                String::new()
+            };
+            let size = fit(line.stat.label.chars().count(), 128.0, 24.0);
+            let text = format!(
+                r#"<text x="8" y="27" font-size="{size:.0}" fill="{}">{}</text><text x="8" y="62" font-size="34">{}<tspan font-size="19" dx="2">{unit}</tspan></text>"#,
+                line.color,
+                escape(&line.stat.label),
+                line.stat.text(),
+            );
+            (text, 74)
+        }
+        lines if on_key => {
+            let rows = lines.iter().zip([27, 54]);
+            let text = rows
+                .map(|(line, y)| line.text(8, y, fit(line.text_length(), 128.0, 24.0), "start"));
+            (text.collect(), 66)
+        }
+        [line] => (
+            line.text(6, 23, fit(line.text_length(), 188.0, 20.0), "start"),
+            34,
+        ),
+        lines => {
+            let length = lines.iter().map(Line::text_length).max().unwrap_or(1);
+            let size = fit(length, 92.0, 20.0);
+            if size < 14.0 {
+                let rows = lines.iter().zip([17, 36]);
+                let size = fit(length, 188.0, 17.0);
+                (
+                    rows.map(|(line, y)| line.text(6, y, size, "start"))
+                        .collect(),
+                    44,
+                )
+            } else {
+                let sides = lines.iter().zip([(6, "start"), (194, "end")]);
+                (
+                    sides
+                        .map(|(line, (x, anchor))| line.text(x, 23, size, anchor))
+                        .collect(),
+                    34,
+                )
+            }
+        }
+    };
+    let bottom = height - 4;
+    let mut content =
+        format!(r##"<path stroke="#333333" d="M0 {top}H{width}M0 {bottom}H{width}"/>{texts}"##);
+    for line in lines {
+        content += &line.draw(seconds, most, width as f32, top as f32, bottom as f32);
+    }
+    picture(width, height, &content)
+}
+
+pub fn message(text: &str, on_key: bool) -> String {
+    let (width, height) = if on_key { (144, 144) } else { (200, 100) };
+    let (x, y) = (width / 2, height / 2 + 6);
+    let text = escape(text);
+    picture(
+        width,
+        height,
+        &format!(
+            r#"<text x="{x}" y="{y}" font-size="20" text-anchor="middle" fill="{GRAY}">{text}</text>"#
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(values: Vec<Option<f32>>, most: Option<f32>) -> Line {
+        let stat = crate::stats::Sources::default().stat("cpu_power").unwrap();
+        Line {
+            stat: Stat { most, ..stat },
+            color: "#FFFFFF".into(),
+            values,
+        }
+    }
+
+    #[test]
+    fn scale_ends_at_a_round_number() {
+        for (highest, most) in [
+            (0.0, 1.0),
+            (7.0, 10.0),
+            (53.0, 100.0),
+            (130.0, 200.0),
+            (5291.0, 10000.0),
+        ] {
+            assert_eq!(line(vec![Some(highest), None], None).most(), most);
+        }
+        assert_eq!(line(vec![Some(7.0)], Some(100.0)).most(), 100.0);
+    }
+
+    #[test]
+    fn long_graphs_stay_small_and_keep_spikes() {
+        let mut values = vec![Some(10.0); 600];
+        values[301] = Some(100.0);
+        let drawn = line(values, Some(100.0)).draw(600, None, 144.0, 0.0, 100.0);
+        assert!(drawn.matches(',').count() <= 145);
+        assert!(drawn.contains(",0.0"));
+        assert_eq!(
+            line(vec![None; 60], None).draw(60, None, 144.0, 0.0, 100.0),
+            ""
+        );
+    }
 
     #[test]
     fn long_names_break_near_the_middle() {

@@ -78,4 +78,41 @@ fn main() {
             );
         }
     }
+
+    let line = |id: &str, height: f32| {
+        let stat = sources.stat(id).unwrap();
+        draw::Line {
+            color: stat.color.into(),
+            values: (0..60)
+                .map(|i| Some(height * (1.0 + 0.5 * (i as f32 / 5.0).sin())))
+                .collect(),
+            stat,
+        }
+    };
+    let long = "sensor:CPU13 temperature";
+    for (name, lines) in [
+        ("one", vec![line("gpu_usage", 50.0)]),
+        (
+            "two",
+            vec![line("cpu_usage", 25.0), line("gpu_usage", 60.0)],
+        ),
+        ("mixed", vec![line("ram", 14.0), line("power", 160.0)]),
+        ("long", vec![line(long, 50.0)]),
+        (
+            "longs",
+            vec![line(long, 50.0), line("sensor:GPU1 memory clock", 9000.0)],
+        ),
+        ("none", vec![]),
+    ] {
+        save(
+            folder,
+            &format!("key-{name}"),
+            &draw::graph(&lines, 60, None, true),
+        );
+        save(
+            folder,
+            &format!("knob-{name}"),
+            &draw::graph(&lines, 60, None, false),
+        );
+    }
 }

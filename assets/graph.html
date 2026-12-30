@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: inline-block; margin: 8px 12px 0 0 }
+        input, select { margin-left: 8px }
+        select { max-width: 240px }
+        input[type=number] { width: 70px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <div>
+        <label>Stat <select id="stat" disabled></select></label>
+        <label>Color <input id="color" type="color" disabled></label>
+    </div>
+    <div>
+        <label>Second stat <select id="second_stat" disabled></select></label>
+        <label>Color <input id="second_color" type="color" disabled></label>
+    </div>
+    <div>
+        <label>Time <select id="seconds">
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute</option>
+            <option value="120">2 minutes</option>
+            <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
+        </select></label>
+        <label>Top of the graph <input id="most" type="number" min="0" step="any" placeholder="auto"></label>
+    </div>
+    <p>"Single readings" has everything that MSI Afterburner reports, such as one core or one fan.</p>
+    <script>
+        let ws, context, settings;
+        const $ = (id) => document.getElementById(id);
+        const colors = {};
+        const save = () => ws.send(JSON.stringify({ event: 'setSettings', context, payload: settings }));
+        // Without its own color, a stat gets the default one.
+        const show = () => {
+            for (const [stat, color] of [['stat', 'color'], ['second_stat', 'second_color']]) {
+                $(color).value = settings[color] || colors[settings[stat]] || '#ffffff';
+                $(color).disabled = !settings[stat];
+            }
+        };
+        const fill = (select, stats, empty) => {
+            const chosen = settings[select.id] || '';
+            select.replaceChildren(new Option(empty, ''));
+            for (const [label, common] of [['Common', true], ['Single readings', false]]) {
+                const group = document.createElement('optgroup');
+                group.label = label;
+                group.append(...stats.filter((stat) => stat.common === common).map((stat) => new Option(stat.name, stat.id)));
+                select.append(group);
+            }
+            // Keep a stat that is not reported right now.
+            if (chosen && !stats.some((stat) => stat.id === chosen)) select.append(new Option(chosen.replace('sensor:', ''), chosen));
+            select.value = chosen;
+            select.disabled = false;
+        };
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            const { action, payload } = JSON.parse(actionInfo);
+            settings = payload?.settings || {};
+            $('seconds').value = settings.seconds || 60;
+            $('most').value = settings.most || '';
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ event: registerEvent, uuid }));
+                ws.send(JSON.stringify({ event: 'sendToPlugin', action, context, payload: {} }));
+            };
+            ws.onmessage = ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.event !== 'sendToPropertyInspector') return;
+                for (const { id, color } of message.payload.stats) colors[id] = color;
+                fill($('stat'), message.payload.stats, 'Pick a stat…');
+                fill($('second_stat'), message.payload.stats, 'None');
+                show();
+            };
+        }
+        for (const [stat, color] of [['stat', 'color'], ['second_stat', 'second_color']]) {
+            $(stat).onchange = () => {
+                settings[stat] = $(stat).value;
+                settings[color] = '';
+                show();
+                save();
+            };
+            $(color).onchange = () => {
+                settings[color] = $(color).value;
+                save();
+            };
+        }
+        $('seconds').onchange = () => {
+            settings.seconds = Number($('seconds').value);
+            save();
+        };
+        $('most').onchange = () => {
+            settings.most = Math.max(Number($('most').value) || 0, 0);
+            save();
+        };
+    </script>
+</body>
+</html>

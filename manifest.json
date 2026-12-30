@@ -1,6 +1,6 @@
 {
   "Name": "PC Controls",
-  "Description": "Volume of single apps, and readings from MSI Afterburner and RivaTuner",
+  "Description": "Volume of single apps, and readings and graphs from MSI Afterburner and RivaTuner",
   "Author": "mosesyu1028",
   "Version": "0.1.0",
   "CodePathWin": "opendeck-pc-controls.exe",
@@ -82,6 +82,16 @@
       "Controllers": ["Keypad"],
       "PropertyInspectorPath": "assets/reading.html",
       "States": [{ "Image": "assets/reading" }]
+    },
+    {
+      "Name": "Graph",
+      "UUID": "io.github.mosesyu1028.pc-controls.graph",
+      "Icon": "assets/graph",
+      "Tooltip": "Graph of one or two stats from MSI Afterburner.",
+      "Controllers": ["Keypad", "Encoder"],
+      "PropertyInspectorPath": "assets/graph.html",
+      "Encoder": { "layout": "assets/graph.json" },
+      "States": [{ "Image": "assets/graph" }]
     }
   ]
 }

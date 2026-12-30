@@ -9,7 +9,7 @@ use opendeck_pc_controls::{
     draw, icons,
     mute::{Knob, MuteSettings},
     process, sensors,
-    stats::{self, Sources},
+    stats::{self, History, Sources},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -493,6 +493,8 @@ impl Action for Reading {
     }
 }
 
+struct Graph;
+
 /// The settings pages ask which stats can be chosen, and their colors.
 async fn send_stats(instance: &Instance) -> Result<()> {
     let mut sources = Sources::default();
@@ -507,6 +509,56 @@ async fn send_stats(instance: &Instance) -> Result<()> {
     instance
         .send_to_property_inspector(json!({ "stats": choices }))
         .await
+}
+
+/// Empty text and zero mean the default.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct GraphSettings {
+    stat: String,
+    second_stat: String,
+    color: String,
+    second_color: String,
+    seconds: usize,
+    most: f32,
+}
+
+impl GraphSettings {
+    fn seconds(&self) -> usize {
+        match self.seconds {
+            0 => 60,
+            seconds => seconds.clamp(10, stats::MOST_SECONDS),
+        }
+    }
+}
+
+#[async_trait]
+impl Action for Graph {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.graph";
+    type Settings = GraphSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &GraphSettings) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn did_receive_settings(
+        &self,
+        instance: &Instance,
+        settings: &GraphSettings,
+    ) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn send_to_plugin(
+        &self,
+        instance: &Instance,
+        _: &GraphSettings,
+        _: &Value,
+    ) -> Result<()> {
+        send_stats(instance).await
+    }
 }
 
 async fn volumes() -> Vec<AppVolume> {
@@ -685,22 +737,83 @@ async fn show_readings(sources: &Sources) -> Result<()> {
     Ok(())
 }
 
+async fn show_graphs(
+    afterburner_running: bool,
+    sources: &Sources,
+    history: &History,
+) -> Result<()> {
+    for instance in on_deck(Graph::UUID).await {
+        let on_key = instance.controller == "Keypad";
+        let settings: GraphSettings = settings_of(&instance);
+        let seconds = settings.seconds();
+        let lines: Vec<_> = [
+            (&settings.stat, &settings.color),
+            (&settings.second_stat, &settings.second_color),
+        ]
+        .into_iter()
+        .filter_map(|(id, color)| {
+            let stat = sources.stat(id)?;
+            Some(draw::Line {
+                color: if is_color(color) {
+                    color.clone()
+                } else {
+                    stat.color.into()
+                },
+                values: history.last(id, seconds),
+                stat,
+            })
+        })
+        .collect();
+        let most = (settings.most > 0.0).then_some(settings.most);
+        let svg = if afterburner_running || lines.is_empty() {
+            draw::graph(&lines, seconds, most, on_key)
+        } else {
+            draw::message(
+                if on_key {
+                    "No data"
+                } else {
+                    "Afterburner is off"
+                },
+                on_key,
+            )
+        };
+        if on_key {
+            show_on_key(&instance, svg).await?;
+        } else {
+            show_on_knob(&instance, json!({ "graph": svg })).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The color comes from the settings and ends up in a picture.
+fn is_color(color: &str) -> bool {
+    let digits = color.strip_prefix('#').unwrap_or_default();
+    digits.len() == 6 && digits.chars().all(|digit| digit.is_ascii_hexdigit())
+}
+
 async fn update_loop() {
     let mut sources = Sources::default();
+    let mut history = History::default();
+    let mut afterburner_running = false;
     let mut next_reading = Instant::now();
     loop {
         sources.frames.update();
         // Afterburner measures once per second by default.
         if next_reading <= Instant::now() {
             next_reading += Duration::from_secs(1);
-            (sources.readings, sources.sensors) = sensors::readings().unwrap_or_default();
+            let readings = sensors::readings();
+            afterburner_running = readings.is_some();
+            (sources.readings, sources.sensors) = readings.unwrap_or_default();
+            history.add(&sources);
         }
 
         let result = async {
             show_devices().await?;
             show_device_keys().await?;
             show_apps().await?;
-            show_readings(&sources).await
+            show_readings(&sources).await?;
+            show_graphs(afterburner_running, &sources, &history).await
         };
         if let Err(err) = result.await {
             log::error!("Could not update the deck: {err}");
@@ -747,5 +860,6 @@ async fn main() -> Result<()> {
     openaction::register_action(AppKey).await;
     openaction::register_action(AppKnob).await;
     openaction::register_action(Reading).await;
+    openaction::register_action(Graph).await;
     openaction::run(std::env::args().collect()).await
 }
