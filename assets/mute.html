@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: block; margin-top: 8px }
+        input, select { margin-left: 8px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <label>Mute <select id="mode" disabled>
+        <option value="toggle">Toggle</option>
+        <option value="hold">Hold</option>
+        <option value="latch">Latch</option>
+    </select></label>
+    <label id="time">Latch time <input id="seconds" type="number" min="0.1" max="10" step="any" value="0.7"> s</label>
+    <p id="help"></p>
+    <p>This is used by this knob on every page.</p>
+    <script>
+        let ws, context, action;
+        const mode = document.getElementById('mode'), seconds = document.getElementById('seconds');
+        const help = {
+            toggle: 'Each press mutes or unmutes.',
+            hold: 'Muted only while the knob is held. If it is already muted, holding unmutes it.',
+            latch: 'A press shorter than the latch time stays muted. A longer one only mutes while held.',
+        };
+        const send = (payload) => ws.send(JSON.stringify({ event: 'sendToPlugin', action, context, payload }));
+        const show = () => {
+            document.getElementById('help').textContent = help[mode.value];
+            document.getElementById('time').hidden = mode.value !== 'latch';
+        };
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            action = JSON.parse(actionInfo).action;
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ event: registerEvent, uuid }));
+                send({});
+            };
+            ws.onmessage = ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.event !== 'sendToPropertyInspector') return;
+                mode.value = message.payload.mode;
+                seconds.value = Number(message.payload.seconds.toFixed(2));
+                mode.disabled = false;
+                show();
+            };
+        }
+        mode.onchange = seconds.onchange = () => {
+            show();
+            if (seconds.value && seconds.checkValidity()) send({ mode: mode.value, seconds: Number(seconds.value) });
+        };
+    </script>
+</body>
+</html>

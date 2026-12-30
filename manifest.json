@@ -15,6 +15,7 @@
       "Icon": "assets/speaker",
       "Tooltip": "Turn to change the volume. Press to mute or unmute. The icon is red while muted.",
       "Controllers": ["Encoder"],
+      "PropertyInspectorPath": "assets/mute.html",
       "Encoder": {
         "layout": "$B1",
         "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }
@@ -27,6 +28,7 @@
       "Icon": "assets/microphone",
       "Tooltip": "Turn to change the volume. Press to mute or unmute. The icon is red while muted.",
       "Controllers": ["Encoder"],
+      "PropertyInspectorPath": "assets/mute.html",
       "Encoder": {
         "layout": "$B1",
         "TriggerDescription": { "Rotate": "Change the volume", "Push": "Mute or unmute" }

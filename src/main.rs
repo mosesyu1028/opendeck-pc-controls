@@ -1,6 +1,6 @@
 use openaction::{
     Action, Instance, OpenActionResult as Result, async_trait,
-    global_events::{GlobalEventHandler, set_global_event_handler},
+    global_events::{DidReceiveGlobalSettingsEvent, GlobalEventHandler, set_global_event_handler},
     visible_instances,
 };
 use opendeck_pc_controls::{
@@ -26,12 +26,30 @@ static SELECTED: Mutex<Option<String>> = Mutex::new(None);
 static SHOWN: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
 static SETTINGS: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
 static KNOBS: LazyLock<Mutex<HashMap<String, Knob>>> = LazyLock::new(Default::default);
+static SPEAKERS_MUTE: Mutex<Option<MuteSettings>> = Mutex::new(None);
+static MICROPHONE_MUTE: Mutex<Option<MuteSettings>> = Mutex::new(None);
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct AppSettings {
     app: String,
     name: String,
+}
+
+/// Shared by all pages.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct GlobalSettings {
+    speakers_mute: Option<MuteSettings>,
+    microphone_mute: Option<MuteSettings>,
+}
+
+async fn save_global_settings() -> Result<()> {
+    let settings = GlobalSettings {
+        speakers_mute: *SPEAKERS_MUTE.lock().unwrap(),
+        microphone_mute: *MICROPHONE_MUTE.lock().unwrap(),
+    };
+    openaction::set_global_settings(settings).await
 }
 
 /// Draw again even if nothing changed.
@@ -152,8 +170,18 @@ impl<const MICROPHONE: bool> DeviceKnob<MICROPHONE> {
     } else {
         Device::Speakers
     };
+    const MUTE: &'static Mutex<Option<MuteSettings>> = if MICROPHONE {
+        &MICROPHONE_MUTE
+    } else {
+        &SPEAKERS_MUTE
+    };
+
+    fn mute_settings() -> MuteSettings {
+        Self::MUTE.lock().unwrap().unwrap_or_default()
+    }
+
     fn press(instance: &Instance, is_down: bool) {
-        if switches_mute(instance, is_down, MuteSettings::default()) {
+        if switches_mute(instance, is_down, Self::mute_settings()) {
             // The release can follow at once, so don't keep it waiting.
             tokio::spawn(change_audio(|| audio::toggle_device_mute(Self::DEVICE)));
         }
@@ -187,6 +215,26 @@ impl<const MICROPHONE: bool> Action for DeviceKnob<MICROPHONE> {
     async fn dial_up(&self, instance: &Instance, _: &Value) -> Result<()> {
         Self::press(instance, false);
         Ok(())
+    }
+
+    /// The settings page sends an empty message to read the settings, or new ones to save.
+    /// They are shared by all pages.
+    async fn send_to_plugin(&self, instance: &Instance, _: &Value, payload: &Value) -> Result<()> {
+        if payload.get("mode").is_none() {
+            return instance
+                .send_to_property_inspector(Self::mute_settings())
+                .await;
+        }
+        match serde_json::from_value::<MuteSettings>(payload.clone()) {
+            Ok(settings) if settings.is_valid() => {
+                *Self::MUTE.lock().unwrap() = Some(settings);
+                save_global_settings().await
+            }
+            _ => {
+                log::warn!("Ignored mute settings that are not valid: {payload}");
+                Ok(())
+            }
+        }
     }
 }
 
@@ -375,7 +423,20 @@ struct Handler;
 impl GlobalEventHandler for Handler {
     async fn plugin_ready(&self) -> Result<()> {
         log::info!("Plugin ready");
+        openaction::get_global_settings().await?;
         tokio::spawn(update_loop());
+        Ok(())
+    }
+
+    async fn did_receive_global_settings(
+        &self,
+        event: DidReceiveGlobalSettingsEvent,
+    ) -> Result<()> {
+        let settings: GlobalSettings =
+            serde_json::from_value(event.payload.settings).unwrap_or_default();
+        *SPEAKERS_MUTE.lock().unwrap() = settings.speakers_mute.filter(MuteSettings::is_valid);
+        *MICROPHONE_MUTE.lock().unwrap() = settings.microphone_mute.filter(MuteSettings::is_valid);
+        CHANGED.notify_one();
         Ok(())
     }
 }
