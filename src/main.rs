@@ -5,6 +5,7 @@ use openaction::{
 };
 use opendeck_pc_controls::{
     audio::{self, AppVolume, Device},
+    devices::{self, AudioDevice},
     draw, icons,
     mute::{Knob, MuteSettings},
     process,
@@ -238,6 +239,195 @@ impl<const MICROPHONE: bool> Action for DeviceKnob<MICROPHONE> {
     }
 }
 
+/// The page to go back to after picking a device.
+static RETURN_TO: Mutex<Option<String>> = Mutex::new(None);
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SelectorSettings {
+    page: String,
+}
+
+/// Shows the device in use, and opens the page with the others.
+struct DeviceSelector;
+
+#[async_trait]
+impl Action for DeviceSelector {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.device-selector";
+    type Settings = SelectorSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &SelectorSettings) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn did_receive_settings(
+        &self,
+        instance: &Instance,
+        settings: &SelectorSettings,
+    ) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn key_down(&self, instance: &Instance, settings: &SelectorSettings) -> Result<()> {
+        if settings.page.is_empty() {
+            return instance.show_alert().await;
+        }
+        *RETURN_TO.lock().unwrap() = page_of(instance);
+        open_page(instance, &settings.page);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct DeviceSettings {
+    device: String,
+    /// Shown while the device is not connected.
+    name: String,
+    icon: String,
+}
+
+/// Switches to one device, and goes back to the page of the selector.
+struct DeviceKey;
+
+#[async_trait]
+impl Action for DeviceKey {
+    const UUID: &'static str = "io.github.mosesyu1028.pc-controls.device";
+    type Settings = DeviceSettings;
+
+    async fn will_appear(&self, instance: &Instance, settings: &DeviceSettings) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn did_receive_settings(
+        &self,
+        instance: &Instance,
+        settings: &DeviceSettings,
+    ) -> Result<()> {
+        redraw(instance, settings);
+        Ok(())
+    }
+
+    async fn key_down(&self, instance: &Instance, settings: &DeviceSettings) -> Result<()> {
+        let devices = audio_devices().await;
+        let Some(device) = find_device(&devices, settings) else {
+            return instance.show_alert().await;
+        };
+        let id = device.id.clone();
+        change_audio(move || devices::use_device(&id)).await;
+        let page = RETURN_TO.lock().unwrap().take();
+        if let Some(page) = page {
+            open_page(instance, &page);
+        }
+        Ok(())
+    }
+
+    /// The settings page asks which devices can be chosen.
+    async fn send_to_plugin(
+        &self,
+        instance: &Instance,
+        _: &DeviceSettings,
+        _: &Value,
+    ) -> Result<()> {
+        let devices: Vec<_> = audio_devices()
+            .await
+            .into_iter()
+            .map(|device| json!({ "id": device.id, "name": device.name, "kind": device.kind }))
+            .collect();
+        instance
+            .send_to_property_inspector(json!({ "devices": devices }))
+            .await
+    }
+}
+
+/// Windows can give a device a new ID, for example on another USB port.
+fn find_device<'a>(
+    devices: &'a [AudioDevice],
+    settings: &DeviceSettings,
+) -> Option<&'a AudioDevice> {
+    let same_id = devices.iter().find(|device| device.id == settings.device);
+    same_id.or_else(|| devices.iter().find(|device| device.name == settings.name))
+}
+
+/// Instance IDs are made of the device, the page, the controller, the position and an index.
+fn page_of(instance: &Instance) -> Option<String> {
+    let rest = instance
+        .instance_id
+        .strip_prefix(&instance.device_id)?
+        .strip_prefix('.')?;
+    rest.rsplitn(4, '.').nth(3).map(str::to_string)
+}
+
+/// Plugins can't switch pages themselves, but OpenDeck has a command for it.
+fn open_page(instance: &Instance, page: &str) {
+    let message =
+        json!({ "event": "switchProfile", "device": instance.device_id, "profile": page });
+    let Some(opendeck) = process::parent() else {
+        log::error!("Could not find OpenDeck to open the page {page}");
+        return;
+    };
+    let command = tokio::process::Command::new(opendeck)
+        .args(["--process-message", &message.to_string()])
+        .spawn();
+    if let Err(err) = command {
+        log::error!("Could not open the page {page}: {err}");
+    }
+}
+
+async fn audio_devices() -> Vec<AudioDevice> {
+    match spawn_blocking(devices::devices).await {
+        Ok(Ok(devices)) => devices,
+        Ok(Err(err)) => {
+            log::error!("Could not list the audio devices: {err}");
+            Vec::new()
+        }
+        Err(err) => {
+            log::error!("Audio device task failed: {err}");
+            Vec::new()
+        }
+    }
+}
+
+async fn show_device_keys() -> Result<()> {
+    let selectors = on_deck(DeviceSelector::UUID).await;
+    let keys = on_deck(DeviceKey::UUID).await;
+    if selectors.is_empty() && keys.is_empty() {
+        return Ok(());
+    }
+    let devices = audio_devices().await;
+    for selector in selectors {
+        let current = devices.iter().find(|device| device.in_use);
+        let name = current.map_or("None", |device| device.name.as_str());
+        show_on_key(
+            &selector,
+            draw::device_key(name, "", Device::Speakers, false, current.is_some()),
+        )
+        .await?;
+    }
+    for key in keys {
+        let settings: DeviceSettings = settings_of(&key);
+        let device = find_device(&devices, &settings);
+        let name = match device {
+            Some(device) => &device.name,
+            None if settings.name.is_empty() => "Pick device",
+            None => &settings.name,
+        };
+        let in_use = device.is_some_and(|device| device.in_use);
+        let svg = draw::device_key(
+            name,
+            &settings.icon,
+            Device::Speakers,
+            in_use,
+            device.is_some(),
+        );
+        show_on_key(&key, svg).await?;
+    }
+    Ok(())
+}
+
 async fn volumes() -> Vec<AppVolume> {
     match spawn_blocking(audio::apps).await {
         Ok(Ok(apps)) => apps,
@@ -408,6 +598,7 @@ async fn update_loop() {
     loop {
         let result = async {
             show_devices().await?;
+            show_device_keys().await?;
             show_apps().await
         };
         if let Err(err) = result.await {
@@ -447,6 +638,8 @@ async fn main() -> Result<()> {
     set_global_event_handler(&Handler);
     openaction::register_action(DeviceKnob::<false>).await;
     openaction::register_action(DeviceKnob::<true>).await;
+    openaction::register_action(DeviceSelector).await;
+    openaction::register_action(DeviceKey).await;
     openaction::register_action(AppKey).await;
     openaction::register_action(AppKnob).await;
     openaction::run(std::env::args().collect()).await

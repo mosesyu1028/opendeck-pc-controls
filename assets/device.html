@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: block; margin-top: 8px }
+        input, select { margin-left: 8px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <label>Device <select id="device" disabled></select></label>
+    <label>Icon <select id="icon">
+        <option value="">Automatic</option>
+        <option value="speaker">Speaker</option>
+        <option value="headphones">Headphones</option>
+        <option value="headset">Headset</option>
+        <option value="monitor">Monitor</option>
+    </select></label>
+    <p>To change the name on the key, rename the device in the Windows sound settings.</p>
+    <script>
+        let ws, context, settings;
+        const device = document.getElementById('device'), icon = document.getElementById('icon');
+        const save = () => ws.send(JSON.stringify({ event: 'setSettings', context, payload: settings }));
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            const { action, payload } = JSON.parse(actionInfo);
+            settings = payload?.settings || {};
+            icon.value = settings.icon || '';
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => {
+                ws.send(JSON.stringify({ event: registerEvent, uuid }));
+                ws.send(JSON.stringify({ event: 'sendToPlugin', action, context, payload: {} }));
+            };
+            ws.onmessage = ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.event !== 'sendToPropertyInspector') return;
+                const { devices } = message.payload;
+                device.replaceChildren(new Option('Pick a device…', ''));
+                for (const [label, kind] of [['Speakers', 'speakers']]) {
+                    const group = document.createElement('optgroup');
+                    group.label = label;
+                    group.append(...devices.filter((d) => d.kind === kind).map((d) => new Option(d.name, d.id)));
+                    device.append(group);
+                }
+                // Keep a device that is not connected right now.
+                if (settings.device && !devices.some((d) => d.id === settings.device)) device.append(new Option(settings.name, settings.device));
+                device.value = settings.device || '';
+                device.disabled = false;
+            };
+        }
+        device.onchange = () => {
+            settings = { ...settings, device: device.value, name: device.value ? device.selectedOptions[0].text : '' };
+            save();
+        };
+        icon.onchange = () => {
+            settings = { ...settings, icon: icon.value };
+            save();
+        };
+    </script>
+</body>
+</html>

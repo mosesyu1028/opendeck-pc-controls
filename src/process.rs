@@ -35,6 +35,12 @@ pub fn path(pid: u32) -> Option<String> {
     }
 }
 
+/// Path of the program that started this one.
+pub fn parent() -> Option<String> {
+    let own = std::process::id();
+    search(|entry| entry.th32ProcessID == own).and_then(|entry| path(entry.th32ParentProcessID))
+}
+
 /// Path of a running app that has not played any sound yet.
 pub fn find(app: &str) -> Option<String> {
     let found = search(|entry| {

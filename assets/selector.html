@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        body { font-family: sans-serif; padding: 12px; color: #ddd; background: #2d2d2d }
+        label { display: block; margin-top: 8px }
+        input, select { margin-left: 8px }
+        p { color: #aaa }
+    </style>
+</head>
+<body>
+    <label>Page to open <input id="page" placeholder="Speakers"></label>
+    <p>The page is the name of the profile that has your Audio Device keys.</p>
+    <script>
+        let ws, context, settings;
+        const page = document.getElementById('page');
+        function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+            context = uuid;
+            settings = JSON.parse(actionInfo).payload?.settings || {};
+            page.value = settings.page || '';
+            ws = new WebSocket('ws://127.0.0.1:' + port);
+            ws.onopen = () => ws.send(JSON.stringify({ event: registerEvent, uuid }));
+        }
+        page.onchange = () => {
+            settings = { ...settings, page: page.value.trim() };
+            ws.send(JSON.stringify({ event: 'setSettings', context, payload: settings }));
+        };
+    </script>
+</body>
+</html>

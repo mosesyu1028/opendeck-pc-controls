@@ -43,6 +43,65 @@ pub fn audio_icon(device: Device, muted: bool) -> String {
     )
 }
 
+/// Icons that a device key can have.
+fn device_icon(name: &str, kind: Device) -> &'static str {
+    match name {
+        "speaker" => mdi::SPEAKER,
+        "headphones" => mdi::HEADPHONES,
+        "headset" => mdi::HEADSET,
+        "monitor" => mdi::MONITOR,
+        _ => match kind {
+            Device::Speakers => mdi::VOLUME_HIGH,
+            Device::Microphone => mdi::MICROPHONE,
+        },
+    }
+}
+
+/// A speaker. It is gray while it is not connected.
+pub fn device_key(
+    name: &str,
+    icon_name: &str,
+    kind: Device,
+    in_use: bool,
+    connected: bool,
+) -> String {
+    let mut content = if in_use { ring() } else { String::new() };
+    let color = if connected { AUDIO } else { GRAY };
+    content += &icon(device_icon(icon_name, kind), 42, 14, 60, color);
+
+    let rows = two_rows(name);
+    let longest = rows
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap_or(1);
+    let size = (124.0 / longest.max(1) as f32 / 0.56)
+        .clamp(13.0, if rows.len() == 1 { 28.0 } else { 23.0 });
+    let first = if rows.len() == 1 { 114.0 } else { 100.0 };
+    let color = if connected { "#FFFFFF" } else { GRAY };
+    for (i, row) in rows.iter().enumerate() {
+        content += &format!(
+            r#"<text x="72" y="{:.0}" text-anchor="middle" font-size="{size:.0}" fill="{color}">{}</text>"#,
+            first + i as f32 * 25.0,
+            escape(row)
+        );
+    }
+    picture(144, 144, &content)
+}
+
+/// Break a long name at the space closest to its middle.
+fn two_rows(name: &str) -> Vec<&str> {
+    let half = name.len() / 2;
+    let space = name
+        .match_indices(' ')
+        .map(|(i, _)| i)
+        .min_by_key(|i| i.abs_diff(half));
+    match space {
+        Some(i) if name.chars().count() > 10 => vec![&name[..i], &name[i + 1..]],
+        _ => vec![name],
+    }
+}
+
 fn ring() -> String {
     format!(
         r#"<rect x="4" y="4" width="136" height="136" rx="18" fill="{SELECTED}" fill-opacity="0.3" stroke="{SELECTED}" stroke-width="7"/>"#
@@ -91,6 +150,20 @@ pub fn app_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_names_break_near_the_middle() {
+        assert_eq!(two_rows("HD 600"), ["HD 600"]);
+        assert_eq!(
+            two_rows("Logitech Webcam C925e"),
+            ["Logitech", "Webcam C925e"]
+        );
+        assert_eq!(two_rows("Loudspeakers"), ["Loudspeakers"]);
+        assert_eq!(
+            two_rows("Écouteurs très longs"),
+            ["Écouteurs", "très longs"]
+        );
+    }
 
     #[test]
     fn names_cannot_break_the_picture() {
